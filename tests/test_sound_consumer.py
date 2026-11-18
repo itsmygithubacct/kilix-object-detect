@@ -7,6 +7,9 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+# The Makefile names the command it built, so BUILD_DIR=build-sanitize tests
+# that binary and not whatever an earlier default build left in build/.
+COMMAND = Path(os.environ.get('KOD_TEST_COMMAND', ROOT/'build/kilix-look')).resolve()
 
 class Consumer(unittest.TestCase):
     @classmethod
@@ -40,7 +43,7 @@ while len(sys.stdin.buffer.read(size)) == size:
                    KILIX_OBJECT_DETECTOR=f'{sys.executable} {self.provider} {obj}',
                    KILIX_SOUND_CLASSIFIER=f'{sys.executable} {self.provider} {sound}',
                    KILIX_SOUND_THRESHOLDS=str(self.policy))
-        return subprocess.run([str(ROOT/'build/kilix-look'), 'scan', str(self.clip),
+        return subprocess.run([str(COMMAND), 'scan', str(self.clip),
                                '--listen', '--whole-frame', '--decode', '64x64',
                                '--seconds', '3', '--hear', '.8', *args], env=env,
                               capture_output=True, text=True, timeout=15)
