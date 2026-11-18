@@ -10,6 +10,7 @@
 #include "kilix_object_detect.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -541,6 +542,88 @@ static bool test_log_and_resolution_failures(void)
     return true;
 }
 
+/* Ported from fc2b231. A box coordinate far outside the unit square is
+ * rejected before any of it is scaled or cast. */
+static bool test_out_of_range_box_rows(void)
+{
+    kod_detector *detector = NULL;
+    kod_options options;
+    uint8_t *frame = calloc((size_t)64 * 64 * 4, 1u);
+    kod_box boxes[KOD_BOX_MAX];
+    size_t count = 9u;
+
+    CHECK(frame != NULL);
+    kod_options_init(&options);
+    options.argv = FAKE;
+    options.size = 64;
+    options.timeout_seconds = 10;
+    CHECK(setenv("FAKE_BOX", "0.25,1e20,0.75,1e20", 1) == 0);
+    CHECK(kod_open(&detector, &options));
+    CHECK(unsetenv("FAKE_BOX") == 0);
+    CHECK(kod_detect(detector, frame, 64, 64, boxes, KOD_BOX_MAX, &count));
+    CHECK(count == 0u);
+    kod_close(detector);
+    free(frame);
+    return true;
+}
+
+/* Ported from fc2b231. An origin near the top of the int range used to
+ * overflow the fast path's index arithmetic. It must come back without a
+ * fault and without reading outside the frame. */
+static bool test_the_scaler_survives_a_huge_origin(void)
+{
+    uint8_t tiny[4 * 4 * 4];
+    uint8_t out[8 * 8 * 4];
+    const kod_rect huge = {2000000000, 2000000000, 2000000000, 2000000000};
+    const kod_rect edge = {INT_MAX - 1, INT_MAX - 1, 2, 2};
+    kod_fit fit;
+
+    (void)memset(tiny, 0x11, sizeof(tiny));
+    (void)memset(out, 0x77, sizeof(out));
+    fit = kod_scale_into_square(tiny, 4, 4, &huge, out, 8);
+    CHECK(fit.scale > 0.0f);
+    for (size_t i = 0u; i < sizeof(out); i++) {
+        CHECK(out[i] == 0u);
+    }
+    (void)memset(out, 0x77, sizeof(out));
+    fit = kod_scale_into_square(tiny, 4, 4, &edge, out, 8);
+    CHECK(fit.scale > 0.0f);
+    for (size_t i = 0u; i < sizeof(out); i++) {
+        CHECK(out[i] == 0u);
+    }
+    return true;
+}
+
+/* Ported from fc2b231. A detector that never reads its request fails
+ * within the request deadline and says that it was the deadline. */
+static bool test_a_stalled_detector_reports_the_deadline(void)
+{
+    static const char *const STALLS[] = {
+        "python3", "-c", "import time; time.sleep(30)", NULL};
+    kod_detector *detector = NULL;
+    kod_options options;
+    uint8_t *frame = calloc((size_t)320 * 320 * 4u, 1u);
+    kod_box boxes[1];
+    size_t count = 0u;
+    struct timespec started;
+
+    CHECK(frame != NULL);
+    kod_options_init(&options);
+    options.argv = STALLS;
+    options.size = 320;
+    options.timeout_seconds = 1;
+    options.warmup_seconds = 1;
+    CHECK(kod_open(&detector, &options));
+    (void)clock_gettime(CLOCK_MONOTONIC, &started);
+    CHECK(!kod_detect(detector, frame, 320, 320, boxes, 1u, &count));
+    CHECK(elapsed_ms_since(&started) < 2500);
+    CHECK(kod_error(detector) != NULL);
+    CHECK(strstr(kod_error(detector), "deadline") != NULL);
+    kod_close(detector);
+    free(frame);
+    return true;
+}
+
 int main(void)
 {
     struct {
@@ -571,6 +654,11 @@ int main(void)
         {"every dropped region is counted",
          test_every_dropped_region_is_counted},
         {"the public scaler", test_the_public_scaler},
+        {"out-of-range box rows are not boxes", test_out_of_range_box_rows},
+        {"the scaler survives a huge origin",
+         test_the_scaler_survives_a_huge_origin},
+        {"a stalled detector reports the deadline",
+         test_a_stalled_detector_reports_the_deadline},
     };
     int failed = 0;
 

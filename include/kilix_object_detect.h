@@ -374,8 +374,9 @@ typedef struct kod_fit {
  * where averaging reported a quarter.  A degenerate rectangle or an
  * invalid source yields a black square at scale 1. NULL output or size
  * outside 1..4096 is refused without writing. Source storage must cover the
- * frame; rectangle coordinate arithmetic must fit in int. Buffers must not
- * overlap.
+ * frame. A rectangle whose coordinates do not fit in int - an origin near
+ * INT_MAX - reads nothing outside the frame: those pixels stay black.
+ * Buffers must not overlap.
  */
 kod_fit kod_scale_into_square(
     const uint8_t *bgra, int width, int height, const kod_rect *from,
