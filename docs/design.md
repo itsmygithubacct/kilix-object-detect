@@ -36,6 +36,12 @@ would mean a wedged audio model stopping the picture.
 
 A bark and a dog in the same second is a different fact from either alone.
 
+Sound consumers use `KILIX_SOUND_THRESHOLDS` class=score overrides with
+`--hear` as the fallback (default 0.5). Raw meters keep all scores; text events
+and meter threshold marks use the same per-class policy. Requested provider
+startup and inference failures fail the scan instead of reporting successful
+silence or an empty detection.
+
 ## Anything ffmpeg can open
 
 An image, a recording, an `rtsp://` camera. A recording is paced at its own
@@ -70,6 +76,20 @@ this was fixed.
 footage the models invented toilets and aeroplanes. Filtering by name is what
 makes a 0.25 confidence safe, and 0.45 demonstrably dropped real people in
 infrared.
+
+**The pipe and the scaler are public.** A sibling with a different model - a
+face detector that means "face" by class 0, an embedder that answers 512
+floats - needs the same supervised subprocess and the same square cut from
+the frame. `kod_pipe_*` and `kod_scale_into_square()` are those, exported so
+nobody copies them, and `any_class` lets such a detector's rows through the
+allowlist. Rebuild consumers against the 0.2 header and archive together:
+`kod_options` gained a field, so an old compiled caller is not ABI compatible.
+Static-library consumers link with `-pthread`. Pipe send/receive operations
+are bounded but blocking; readiness only says that reading can begin (or EOF
+can be observed), not that a whole reply is buffered. Close owns and reaps the
+immediate child; model wrappers must arrange cleanup of their descendants.
+The bundled backend defaults to a confidence floor of 0.1; to use a library
+threshold below that, pass a lower `--conf` in the detector command.
 
 **Every coordinate transform is in one function.** A crop is scaled into the
 model's square, the model answers in normalised square space, and getting back

@@ -5,9 +5,10 @@ What is in the picture — and only where something moved.
 **Status:** installable on demand from the Kilix content catalog as
 "Image Analyzer" (`kilix install kilix-object-detect`), and built automatically
 the first time a user runs `kilix look`. Kilix for Plebian-OS 0.2.3 pins commit
-`ee8ca067` from the `work/023-rc1-closure` branch, which has diverged from
-`main` (it carries the receipt-verified sound provider and supervised detector
-pipes); this README describes `main`. No weights are part of the repository;
+`ee8ca067` from the `work/023-rc1-closure` branch. The
+`work/0.2.4-integration` branch joins that line (the receipt-verified sound
+provider, supervised detector pipes and the public pipe and scaler API) with
+`main`. No weights are part of the repository;
 the detector model is installed separately (`kilix install yolo`, or the YOLOX
 runtime with `kilix install yolox`) and downloads on first use, except that the
 Plebian-OS 0.2.3 ISO's offline default model bundle installs the `yolox_nano`
