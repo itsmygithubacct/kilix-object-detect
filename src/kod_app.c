@@ -132,124 +132,65 @@ bool kod_reader_close(kod_reader *reader, bool cancel)
     return ended > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
-/* The geometry of whatever this is, from ffprobe. */
-static bool probe_size(const char *source, int *width, int *height)
+/* ffmpeg writes the selected, autorotated frame as one binary PPM. */
+static bool read_bytes(int fd, uint8_t *out, size_t length)
 {
-    int pipes[2];
-    pid_t child;
-    char buffer[128];
-    ssize_t got;
-    int status = 0;
-
-    if (pipe(pipes) != 0) {
-        return false;
+    while (length > 0u) {
+        ssize_t n = read(fd, out, length);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return false;
+        length -= (size_t)n;
+        out += n;
     }
-    child = fork();
-    if (child < 0) {
-        (void)close(pipes[0]); (void)close(pipes[1]);
-        return false;
-    }
-    if (child == 0) {
-        const int null_fd = open("/dev/null", O_WRONLY);
-
-        (void)dup2(pipes[1], STDOUT_FILENO);
-        if (null_fd >= 0) {
-            (void)dup2(null_fd, STDERR_FILENO);
-            (void)close(null_fd);
-        }
-        (void)close(pipes[0]);
-        (void)close(pipes[1]);
-        (void)execlp("ffprobe", "ffprobe", "-v", "error", "-select_streams",
-                     "v:0", "-show_entries", "stream=width,height", "-of",
-                     "csv=p=0:s=x", source, (char *)NULL);
-        _exit(127);
-    }
-    (void)close(pipes[1]);
-    got = read(pipes[0], buffer, sizeof(buffer) - 1u);
-    (void)close(pipes[0]);
-    (void)waitpid(child, &status, 0);
-    if (got <= 0) {
-        return false;
-    }
-    buffer[got] = '\0';
-    return sscanf(buffer, "%dx%d", width, height) == 2 && *width > 0 &&
-           *height > 0;
+    return true;
 }
 
-uint8_t *kod_grab(const char *source, int *width, int *height,
-                  const char **reason)
+static bool ppm_header(int fd, int *width, int *height)
 {
-    int pipes[2];
-    pid_t child;
-    uint8_t *frame;
-    size_t bytes;
-    size_t filled = 0u;
-    int status = 0;
-
-    if (reason != NULL) {
-        *reason = NULL;
-    }
-    if (source == NULL || width == NULL || height == NULL) {
-        return NULL;
-    }
-    if (!probe_size(source, width, height)) {
-        if (reason != NULL) {
-            *reason = "ffprobe could not read it (is it an image or a video?)";
+    char header[80];
+    int lines = 0;
+    for (size_t i = 0; i + 1 < sizeof(header); ++i) {
+        if (!read_bytes(fd, (uint8_t *)&header[i], 1)) return false;
+        if (header[i] == '\n' && ++lines == 3) {
+            int consumed = 0;
+            header[i + 1] = 0;
+            return sscanf(header, "P6\n%d %d\n255\n%n", width, height, &consumed) == 2 &&
+                   (size_t)consumed == i + 1 && *width > 0 && *height > 0;
         }
-        return NULL;
     }
-    bytes = (size_t)*width * (size_t)*height * 4u;
-    frame = malloc(bytes);
-    if (frame == NULL) {
-        return NULL;
+    return false;
+}
+
+uint8_t *kod_grab(const char *source, int *width, int *height, const char **reason)
+{
+    kod_reader reader = {0};
+    char *args[] = {"ffmpeg", "-nostdin", "-v", "error", "-i", (char *)source,
+                    "-map", "0:v:0", "-frames:v", "1", "-vcodec", "ppm",
+                    "-f", "image2pipe", "pipe:1", NULL};
+    if (reason) *reason = "cannot decode an image from the source";
+    if (!source || !width || !height || !kod_reader_open(&reader, args)) return NULL;
+
+    uint8_t *frame = NULL;
+    size_t pixels = 0;
+    if (ppm_header(reader.fd, width, height) &&
+        (size_t)*width <= SIZE_MAX / 4u / (size_t)*height) {
+        pixels = (size_t)*width * (size_t)*height;
+        frame = malloc(pixels * 4u);
     }
-    if (pipe(pipes) != 0) {
+    bool complete = frame != NULL && read_bytes(reader.fd, frame, pixels * 3u);
+    if (!kod_reader_close(&reader, !complete) || !complete) {
         free(frame);
         return NULL;
     }
-    child = fork();
-    if (child < 0) {
-        (void)close(pipes[0]); (void)close(pipes[1]);
-        free(frame);
-        return NULL;
+    /* Expand RGB to BGRA backwards in the same allocation. */
+    for (size_t i = pixels; i-- > 0;) {
+        uint8_t r = frame[3*i], g = frame[3*i+1], b = frame[3*i+2];
+        frame[4*i] = b;
+        frame[4*i+1] = g;
+        frame[4*i+2] = r;
+        frame[4*i+3] = 255;
     }
-    if (child == 0) {
-        const int null_fd = open("/dev/null", O_WRONLY);
-
-        (void)dup2(pipes[1], STDOUT_FILENO);
-        if (null_fd >= 0) {
-            (void)dup2(null_fd, STDERR_FILENO);
-            (void)close(null_fd);
-        }
-        (void)close(pipes[0]);
-        (void)close(pipes[1]);
-        (void)execlp("ffmpeg", "ffmpeg", "-hide_banner", "-loglevel", "error",
-                     "-nostdin", "-i", source, "-frames:v", "1", "-f",
-                     "rawvideo", "-pix_fmt", "bgra", "-", (char *)NULL);
-        _exit(127);
-    }
-    (void)close(pipes[1]);
-    while (filled < bytes) {
-        const ssize_t got = read(pipes[0], frame + filled, bytes - filled);
-
-        if (got > 0) {
-            filled += (size_t)got;
-            continue;
-        }
-        if (got < 0 && errno == EINTR) {
-            continue;
-        }
-        break;
-    }
-    (void)close(pipes[0]);
-    (void)waitpid(child, &status, 0);
-    if (filled != bytes) {
-        free(frame);
-        if (reason != NULL) {
-            *reason = "ffmpeg did not produce a whole frame";
-        }
-        return NULL;
-    }
+    if (reason) *reason = NULL;
     return frame;
 }
 

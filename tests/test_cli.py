@@ -109,16 +109,31 @@ class Commands(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(dest.read_bytes()[-3:], bytes([64,64,64]))
 
+    def test_image_matches_selected_rotated_stream(self):
+        base, clip = self.path/"base.mp4", self.path/"rotated.mp4"
+        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=96x64",
+                        "-f","lavfi","-i","color=green:s=128x80","-map","0:v","-map","1:v",
+                        "-t","0.1","-threads","1","-c:v","mpeg4",base],check=True)
+        subprocess.run(["ffmpeg","-v","error","-display_rotation:v:0","90","-i",base,
+                        "-map","0:v","-disposition:v:0","0","-disposition:v:1","default",
+                        "-c","copy",clip], check=True)
+        expected = subprocess.check_output(["ffmpeg","-v","error","-i",clip,"-map","0:v:0",
+                         "-frames:v","1","-vcodec","ppm","-f","image2pipe","pipe:1"])
+        self.assertTrue(expected.startswith(b"P6\n64 96\n"))
+        dest = self.path/"actual.ppm"
+        self.env["FAKE_SCORE"] = "0"
+        r = self.run_look("image",clip,"--render",dest)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(dest.read_bytes(), expected)
+
     def test_image_display_redacts_both_outcomes(self):
         source = "rtsp://fixture:synthetic-marker@example.invalid/input"
-        self.tool("ffmpeg", "head -c 16384 /dev/zero")
         for ok in (False, True):
             with self.subTest(ok=ok):
-                self.tool("ffprobe", "echo 64x64" if ok else "exit 1")
                 if not ok:
                     self.tool("ffmpeg", "exit 1")
                 else:
-                    self.tool("ffmpeg", "head -c 16384 /dev/zero")
+                    self.tool("ffmpeg", "printf 'P6\\n64 64\\n255\\n'; head -c 12288 /dev/zero")
                 r = self.run_look("image", source)
                 self.assertEqual(r.returncode, 0 if ok else 1)
                 self.assertNotIn("synthetic-marker", r.stdout + r.stderr)
