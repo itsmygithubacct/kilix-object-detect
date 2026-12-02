@@ -17,6 +17,8 @@
 #include "kilix_sound_detect.h"
 
 #include <errno.h>
+#include <limits.h>
+#include <math.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,21 +84,45 @@ static void settings_init(settings *out)
     out->decode_height = 360;
 }
 
+static bool integer(const char *text, char separator, int low, int high,
+                    int *value, const char **next)
+{
+    char *end;
+    errno = 0;
+    long parsed = strtol(text, &end, 10);
+    if (errno || end == text || *end != separator || parsed < low || parsed > high)
+        return false;
+    *value = (int)parsed;
+    if (next != NULL) *next = end + 1;
+    return true;
+}
+
+static bool probability(const char *text, float *value)
+{
+    char *end;
+    errno = 0;
+    float parsed = strtof(text, &end);
+    if (errno || end == text || *end || !isfinite(parsed) || parsed < 0 || parsed > 1)
+        return false;
+    *value = parsed;
+    return true;
+}
+
 static bool parse(settings *out, int argc, char **argv, int from)
 {
     for (int i = from; i < argc; i++) {
         if (strcmp(argv[i], "--render") == 0 && i + 1 < argc) {
             out->render = argv[++i];
         } else if (strcmp(argv[i], "--seconds") == 0 && i + 1 < argc) {
-            out->seconds = atoi(argv[++i]);
+            if (!integer(argv[++i], '\0', 0, INT_MAX, &out->seconds, NULL)) return false;
         } else if (strcmp(argv[i], "--threshold") == 0 && i + 1 < argc) {
-            out->threshold = (float)atof(argv[++i]);
+            if (!probability(argv[++i], &out->threshold)) return false;
         } else if (strcmp(argv[i], "--size") == 0 && i + 1 < argc) {
-            out->size = atoi(argv[++i]);
+            if (!integer(argv[++i], '\0', 64, 2048, &out->size, NULL)) return false;
         } else if (strcmp(argv[i], "--listen") == 0) {
             out->listen = true;
         } else if (strcmp(argv[i], "--hear") == 0 && i + 1 < argc) {
-            out->sound_threshold = (float)atof(argv[++i]);
+            if (!probability(argv[++i], &out->sound_threshold)) return false;
             out->listen = true;
         } else if (strcmp(argv[i], "--whole-frame") == 0) {
             out->whole_frame = true;
@@ -105,18 +131,16 @@ static bool parse(settings *out, int argc, char **argv, int from)
         } else if (strcmp(argv[i], "--fast") == 0) {
             out->fast = true;
         } else if (strcmp(argv[i], "--decode") == 0 && i + 1 < argc) {
-            if (sscanf(argv[++i], "%dx%d", &out->decode_width,
-                       &out->decode_height) != 2) {
+            const char *height;
+            if (!integer(argv[++i], 'x', 64, 4096, &out->decode_width, &height) ||
+                !integer(height, '\0', 64, 4096, &out->decode_height, NULL)) {
                 return false;
             }
         } else {
             return false;
         }
     }
-    return out->threshold >= 0.0f && out->threshold <= 1.0f &&
-           out->size >= 64 && out->size <= 2048 &&
-           out->decode_width >= 64 && out->decode_width <= 4096 &&
-           out->decode_height >= 64 && out->decode_height <= 4096;
+    return true;
 }
 
 static bool open_detector(kod_detector **detector, const settings *options,

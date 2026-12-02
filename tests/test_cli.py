@@ -85,6 +85,19 @@ class Commands(unittest.TestCase):
         self.assertEqual([int(v) for v in seen.read_text().splitlines()], colors)
         self.assertNotEqual(self.run_look("scan",self.path/"missing",*args).returncode, 0)
 
+    def test_bad_numbers_are_usage_errors(self):
+        backend = ROOT / "tools/kilix-look-detect"
+        for args in (["--geometry","0x64"], ["--geometry","64x4097"],
+                     ["--conf","nan"], ["--conf","1.01"]):
+            with self.subTest(args=args):
+                r = subprocess.run(["python3", backend, *args], stdin=subprocess.DEVNULL,
+                                   capture_output=True, env=self.env, timeout=2)
+                self.assertEqual(r.returncode, 2)
+        for args in (["--threshold","oops"], ["--hear","nan"], ["--seconds","-1"],
+                     ["--seconds","1oops"], ["--decode","64x64px"], ["--size","64.5"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_look("image","unused",*args).returncode, 2)
+
     def test_image_display_redacts_both_outcomes(self):
         source = "rtsp://fixture:synthetic-marker@example.invalid/input"
         self.tool("ffmpeg", "head -c 16384 /dev/zero")

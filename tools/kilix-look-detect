@@ -50,8 +50,15 @@ def main():
     parser.add_argument("--conf", type=float, default=0.1)
     options = parser.parse_args()
 
-    width, _, height = options.geometry.partition("x")
-    width, height = int(width), int(height)
+    parts = options.geometry.split("x")
+    if len(parts) != 2 or any(not (p.isascii() and p.isdecimal() and len(p) <= 4)
+                              for p in parts):
+        parser.error("--geometry requires WxH")
+    width, height = map(int, parts)
+    if not (1 <= width <= 4096 and 1 <= height <= 4096):
+        parser.error("--geometry dimensions must be in 1..4096")
+    if not 0.0 <= options.conf <= 1.0:
+        parser.error("--conf must be in 0..1")
     frame_bytes = width * height * 4
 
     # Model libraries may write directly to fd 1 during import or inference.
