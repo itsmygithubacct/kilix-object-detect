@@ -54,47 +54,47 @@ def main():
     width, height = int(width), int(height)
     frame_bytes = width * height * 4
 
-    model = None
+    # Model libraries may write directly to fd 1 during import or inference.
+    stdout = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
+    sys.stdout.flush()
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     try:
         from ultralytics import YOLO
         model = YOLO(options.model)
     except Exception as problem:                      # noqa: BLE001
-        # Answering with zeros beats dying: the caller degrades that
-        # camera to motion-only, which is a working recorder, while a
-        # dead pipe would take the recording down with the detection.
         print(f"kilix-look-detect: {options.model}: {problem}",
               file=sys.stderr, flush=True)
+        return 1
 
     stdin = sys.stdin.buffer
-    stdout = sys.stdout.buffer
     while True:
         frame = read_exactly(stdin, frame_bytes)
         if frame is None:
             return 0
         rows = [0.0] * (ROWS * COLUMNS)
-        if model is not None:
-            try:
-                import numpy as np
+        try:
+            import numpy as np
 
-                image = np.frombuffer(frame, dtype=np.uint8)
-                image = image.reshape((height, width, 4))[:, :, :3]
-                # BGRA in, and ultralytics wants BGR, which is what the
-                # first three channels already are.
-                result = model.predict(image, conf=options.conf,
-                                       device=options.device, verbose=False)[0]
-                boxes = result.boxes
-                order = boxes.conf.argsort(descending=True)[:ROWS]
-                for slot, index in enumerate(order):
-                    x0, y0, x1, y1 = boxes.xyxy[index].tolist()
-                    rows[slot * COLUMNS + 0] = float(boxes.cls[index])
-                    rows[slot * COLUMNS + 1] = float(boxes.conf[index])
-                    rows[slot * COLUMNS + 2] = y0 / height
-                    rows[slot * COLUMNS + 3] = x0 / width
-                    rows[slot * COLUMNS + 4] = y1 / height
-                    rows[slot * COLUMNS + 5] = x1 / width
-            except Exception as problem:              # noqa: BLE001
-                print(f"kilix-look-detect: {problem}", file=sys.stderr,
-                      flush=True)
+            image = np.frombuffer(frame, dtype=np.uint8)
+            image = image.reshape((height, width, 4))[:, :, :3]
+            # BGRA in, and ultralytics wants BGR, which is what the
+            # first three channels already are.
+            result = model.predict(image, conf=options.conf,
+                                   device=options.device, verbose=False)[0]
+            boxes = result.boxes
+            order = boxes.conf.argsort(descending=True)[:ROWS]
+            for slot, index in enumerate(order):
+                x0, y0, x1, y1 = boxes.xyxy[index].tolist()
+                rows[slot * COLUMNS + 0] = float(boxes.cls[index])
+                rows[slot * COLUMNS + 1] = float(boxes.conf[index])
+                rows[slot * COLUMNS + 2] = y0 / height
+                rows[slot * COLUMNS + 3] = x0 / width
+                rows[slot * COLUMNS + 4] = y1 / height
+                rows[slot * COLUMNS + 5] = x1 / width
+        except Exception as problem:              # noqa: BLE001
+            print(f"kilix-look-detect: {problem}", file=sys.stderr,
+                  flush=True)
+            return 1
         stdout.write(struct.pack("<%df" % (ROWS * COLUMNS), *rows))
         stdout.flush()
 

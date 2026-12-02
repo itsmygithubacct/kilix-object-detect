@@ -28,6 +28,43 @@ class Commands(unittest.TestCase):
         return subprocess.run([LOOK, *args], env=self.env, capture_output=True,
                               text=True, timeout=12)
 
+    def test_model_failures_and_noisy_startup(self):
+        import struct
+        backend = ROOT / "tools/kilix-look-detect"
+        self.env["PYTHONPATH"] = str(self.path)
+        module = self.path / "ultralytics.py"
+        def run():
+            return subprocess.run(["python3", backend, "--geometry", "1x1"],
+                                  input=bytes(4), capture_output=True, env=self.env,
+                                  timeout=5)
+        module.write_text("raise RuntimeError('missing weights')\n")
+        r = run()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(b"missing weights", r.stderr)
+        self.assertEqual(r.stdout, b"")
+        (self.path / "numpy.py").write_text(
+            "uint8 = int\nclass Image:\n"
+            " def reshape(self, dims): return self\n"
+            " def __getitem__(self, key): return self\n"
+            "def frombuffer(*args, **kwargs): return Image()\n")
+        module.write_text(
+            "import os\nos.write(1,b'loading model\\n')\n"
+            "class Conf(list):\n def argsort(self, descending): return [0]\n"
+            "class Coords(list):\n def tolist(self): return self\n"
+            "class Boxes:\n conf=Conf([.9]); cls=[0]; xyxy=[Coords([0,0,1,1])]\n"
+            "class YOLO:\n boxes=Boxes()\n def __init__(self,name): pass\n"
+            " def predict(self,*args,**kw): return [self]\n")
+        r = run()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(b"loading model", r.stderr)
+        self.assertEqual(len(r.stdout), 480)
+        self.assertAlmostEqual(struct.unpack_from("<f", r.stdout, 4)[0], .9)
+        module.write_text("class YOLO:\n def __init__(self,name): pass\n"
+                          " def predict(self,*args,**kw): raise ValueError('failed inference')\n")
+        r = run()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(r.stdout, b"")
+
     def test_image_display_redacts_both_outcomes(self):
         source = "rtsp://fixture:synthetic-marker@example.invalid/input"
         self.tool("ffmpeg", "head -c 16384 /dev/zero")
