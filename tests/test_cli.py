@@ -201,6 +201,20 @@ class Commands(unittest.TestCase):
             self.assertIn(marker,content)
             self.assertEqual(content.count("-marker"),1)
 
+    def test_concurrent_selftests_use_private_directories(self):
+        self.env.update(TMPDIR=str(self.path),TEST_PPM_PATH="1")
+        children = [subprocess.Popen([ROOT/"build/watch-slot","--selftest"],
+                    env=self.env,stdout=subprocess.PIPE,text=True) for _ in range(2)]
+        paths = []
+        for child in children:
+            output, _ = child.communicate(timeout=6)
+            self.assertEqual(child.returncode,0)
+            paths.append(Path(next(s.removeprefix("ppm-path ") for s in output.splitlines()
+                                   if s.startswith("ppm-path "))))
+        self.assertNotEqual(paths[0].parent,paths[1].parent)
+        self.assertTrue(all(p.parent.parent == self.path for p in paths))
+        self.assertEqual(list(self.path.iterdir()),[])
+
     def test_image_display_redacts_both_outcomes(self):
         source = "rtsp://fixture:synthetic-marker@example.invalid/input"
         for ok in (False, True):

@@ -729,27 +729,26 @@ static bool ppm_round_trips(void)
         0x23, 0x22, 0x21,  0x7F, 0x00, 0xFF
     };
     const char *tmpdir = getenv("TMPDIR");
-    char path[512];
-    uint8_t written[64];
-    size_t got;
-    FILE *file;
-
-    (void)snprintf(path, sizeof(path), "%s/kilix-look-selftest-%ld.ppm",
-                   tmpdir != NULL && tmpdir[0] != '\0' ? tmpdir : "/tmp",
-                   (long)getpid());
-    if (!kod_write_ppm(path, bgra, 2, 2)) {
-        return false;
+    char directory[KOD_PATH_MAX], path[KOD_PATH_MAX];
+    uint8_t written[sizeof(expected) + 1];
+    bool ok = false;
+    int n = snprintf(directory, sizeof(directory), "%s/kilix-look-selftest-XXXXXX",
+                     tmpdir && *tmpdir ? tmpdir : "/tmp");
+    if (n < 0 || (size_t)n >= sizeof(directory) || !mkdtemp(directory)) return false;
+    n = snprintf(path, sizeof(path), "%s/frame.ppm", directory);
+    if (n >= 0 && (size_t)n < sizeof(path)) {
+        if (kod_write_ppm(path, bgra, 2, 2)) {
+            FILE *file = fopen(path, "rb");
+            if (file != NULL) {
+                size_t got = fread(written, 1, sizeof(written), file);
+                ok = got == sizeof(expected) && !ferror(file) &&
+                     memcmp(written, expected, sizeof(expected)) == 0;
+                fclose(file);
+            }
+        }
+        if (unlink(path) != 0 && errno != ENOENT) ok = false;
     }
-    file = fopen(path, "rb");
-    if (file == NULL) {
-        (void)remove(path);
-        return false;
-    }
-    got = fread(written, 1u, sizeof(written), file);
-    (void)fclose(file);
-    (void)remove(path);
-    return got == sizeof(expected) &&
-           memcmp(written, expected, sizeof(expected)) == 0;
+    return rmdir(directory) == 0 && ok;
 }
 
 static int selftest(void)

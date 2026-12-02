@@ -141,7 +141,7 @@ $(BUILD_DIR)/test-%: tests/test_%.c $(STATIC_LIB) | $(BUILD_DIR)
 $(BUILD_DIR)/watch-slot: tests/watch_slot.c $(CMD_OBJECTS) $(STATIC_LIB) $(CMD_VENDOR_OBJECTS) $(MOTION_LINK_INPUTS)
 	$(CC) $(CPPFLAGS) $(CMD_CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(CMD_LDLIBS) \
 		-Wl,--wrap=krtsp_source_borrow,--wrap=krtsp_source_release \
-		-Wl,--wrap=kod_ui_open,--wrap=kod_ui_close,--wrap=kod_ui_key,--wrap=kod_ui_present -o $@
+		-Wl,--wrap=kod_ui_open,--wrap=kod_ui_close,--wrap=kod_ui_key,--wrap=kod_ui_present,--wrap=kod_write_ppm -o $@
 
 test: $(BUILD_DIR)/watch-slot $(TESTS) $(COMMAND)
 	@set -e; for binary in $(TESTS); do \

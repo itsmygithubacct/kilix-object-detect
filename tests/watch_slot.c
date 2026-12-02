@@ -51,3 +51,13 @@ bool __wrap_kod_ui_present(kod_ui *ui, const uint8_t *bgra, int width, int heigh
     if (marker && access(marker, F_OK) == 0) ++busy_frames;
     return true;
 }
+
+#include "kod_app.h"
+#include <stdio.h>
+bool __real_kod_write_ppm(const char *path, const uint8_t *bgra, int width, int height);
+bool __wrap_kod_write_ppm(const char *path, const uint8_t *bgra, int width, int height);
+bool __wrap_kod_write_ppm(const char *path, const uint8_t *bgra, int width, int height)
+{
+    if (getenv("TEST_PPM_PATH")) printf("ppm-path %s\n", path);
+    return __real_kod_write_ppm(path, bgra, width, height);
+}
