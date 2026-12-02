@@ -30,6 +30,7 @@ def main():
     # the way a dying connection to a remote detector would.
     drip = os.environ.get("FAKE_DRIP")
 
+    crop = 0
     while True:
         remaining = frame_bytes
         while remaining > 0:
@@ -42,6 +43,15 @@ def main():
         box = os.environ.get("FAKE_BOX", "0.25,0.25,0.75,0.75")
         y0, x0, y1, x1 = (float(v) for v in box.split(","))
         rows[2], rows[3], rows[4], rows[5] = y0, x0, y1, x1
+        if os.environ.get("FAKE_RANK"):
+            if crop < 2:
+                for i in range(20):
+                    rows[6*i:6*i+6] = [0,.8,.1,i/20,.4,(i+.8)/20]
+            else:
+                # The middle, strongest car overlaps both weaker neighbors.
+                for i, (x, score) in enumerate([(0,.6),(.24,.7),(.12,.95)]):
+                    rows[6*i:6*i+6] = [2,score,.5,x,.9,x+.4]
+            crop += 1
         payload = struct.pack("<%df" % (ROWS * COLUMNS), *rows)
         if drip:
             chunks, gap_ms = (int(v) for v in drip.split(":"))

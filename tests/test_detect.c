@@ -560,12 +560,30 @@ static bool test_the_frame_may_be_released(void)
     return true;
 }
 
+static bool test_late_candidates(void)
+{
+    kod_detector *detector = NULL;
+    uint8_t *frame = blank();
+    kod_rect regions[] = {{0,0,100,100}, {0,0,100,100}, {0,0,100,100}};
+    kod_box boxes[KOD_BOX_MAX];
+    size_t count;
+    CHECK(setenv("FAKE_RANK", "1", 1) == 0);
+    CHECK(start(&detector, 0.25f));
+    unsetenv("FAKE_RANK");
+    CHECK(kod_detect_regions(detector, frame, W, H, regions, 3, boxes, KOD_BOX_MAX, &count));
+    CHECK(count == 21 && boxes[0].class_id == 2);
+    free(frame);
+    kod_close(detector);
+    return true;
+}
+
 int main(void)
 {
     const struct {
         const char *name;
         bool (*function)(void);
     } tests[] = {
+        {"distinct late candidates", test_late_candidates},
         {"a whole frame maps back", test_a_whole_frame_maps_back},
         {"the letterbox is undone", test_the_letterbox_is_undone},
         {"a crop maps into its own corner",

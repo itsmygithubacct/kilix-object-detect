@@ -59,6 +59,15 @@ class Commands(unittest.TestCase):
         self.assertIn(b"loading model", r.stderr)
         self.assertEqual(len(r.stdout), 480)
         self.assertAlmostEqual(struct.unpack_from("<f", r.stdout, 4)[0], .9)
+        crowded = module.read_text().replace("return [0]", "return range(len(self))")
+        crowded = crowded.replace("Conf([.9]); cls=[0]; xyxy=[Coords([0,0,1,1])]",
+                                  "Conf([.95]*20+[.9]); cls=[61]*20+[0]; xyxy=[Coords([0,0,1,1])]*21")
+        module.write_text(crowded)
+        self.env["KILIX_LOOK_CLASSES"] = "0,2"
+        r = run()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(struct.unpack_from("<f",r.stdout)[0], 0)
+        self.assertAlmostEqual(struct.unpack_from("<f",r.stdout,4)[0], .9)
         module.write_text("class YOLO:\n def __init__(self,name): pass\n"
                           " def predict(self,*args,**kw): raise ValueError('failed inference')\n")
         r = run()

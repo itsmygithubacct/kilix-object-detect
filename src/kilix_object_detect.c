@@ -71,7 +71,8 @@ struct kod_detector {
     int frame_height;
     size_t batch;         /* crops in this batch */
     size_t sent;          /* ...written to the child */
-    kod_box collected[KOD_BOX_MAX];
+    kod_box *collected;
+    size_t collected_capacity;
     size_t collected_count;
     bool busy;
 };
@@ -467,7 +468,10 @@ static bool private_pipe(int descriptors[2])
     return true;
 }
 
-bool kod_pipe_open(kod_pipe **out, const kod_pipe_options *options)
+extern char **environ;
+
+static bool pipe_open_env(kod_pipe **out, const kod_pipe_options *options,
+                          char **child_env)
 {
     kod_pipe *pipe_;
     int to_child[2], from_child[2], status[2];
@@ -521,6 +525,7 @@ bool kod_pipe_open(kod_pipe **out, const kod_pipe_options *options)
         for (size_t i = 0u; i < words; i++) { child_argv[count++] = (char *)options->argv[i]; }
         for (size_t i = 0u; i < extras; i++) { child_argv[count++] = (char *)options->extra[i]; }
         child_argv[count] = NULL;
+        if (child_env != NULL) environ = child_env;
         (void)execvp(child_argv[0], child_argv);
 child_failed:
         reason = errno;
@@ -548,6 +553,11 @@ child_failed:
     pipe_->sent_at_ms = now_ms();
     *out = pipe_;
     return true;
+}
+
+bool kod_pipe_open(kod_pipe **out, const kod_pipe_options *options)
+{
+    return pipe_open_env(out, options, NULL);
 }
 
 /*
@@ -742,7 +752,26 @@ bool kod_open(kod_detector **out, const kod_options *options)
     pipe_options.timeout_seconds = options->timeout_seconds;
     pipe_options.warmup_seconds = options->warmup_seconds;
     pipe_options.log_path = options->log_path;
-    if (!kod_pipe_open(&detector->pipe, &pipe_options)) {
+    /* Pass the active class policy to cooperating local model wrappers. */
+    char classes[sizeof("KILIX_LOOK_CLASSES=") + ALLOWED_COUNT * 12] = "KILIX_LOOK_CLASSES=";
+    size_t offset = strlen(classes);
+    if (options->any_class) strcpy(classes + offset, "*");
+    else for (size_t i = 0; i < ALLOWED_COUNT; ++i) {
+        offset += (size_t)snprintf(classes + offset, sizeof(classes) - offset,
+                                   "%s%d", i ? "," : "", ALLOWED[i].id);
+    }
+    size_t words = 0;
+    while (environ[words]) ++words;
+    char **env = calloc(words + 2u, sizeof(*env));
+    if (env == NULL) { free(detector); return false; }
+    size_t used = 0;
+    for (size_t i = 0; i < words; ++i)
+        if (strncmp(environ[i], "KILIX_LOOK_CLASSES=", sizeof("KILIX_LOOK_CLASSES=")-1) != 0)
+            env[used++] = environ[i];
+    env[used] = classes;
+    bool opened = pipe_open_env(&detector->pipe, &pipe_options, env);
+    free(env);
+    if (!opened) {
         free(detector);
         return false;
     }
@@ -765,6 +794,7 @@ void kod_close(kod_detector *detector)
     }
     kod_pipe_close(detector->pipe);
     free_queued(detector);
+    free(detector->collected);
     free(detector);
 }
 
@@ -1156,15 +1186,15 @@ static bool take_reply(kod_detector *detector)
     }
     detector->crops++;
     (void)memcpy(rows, reply, sizeof(rows));
-    for (size_t i = 0u;
-         i < KOD_REPLY_ROWS && detector->collected_count < KOD_BOX_MAX; i++) {
+    for (size_t i = 0u; i < KOD_REPLY_ROWS; i++) {
         int class_id;
         const float score = rows[i][1];
         float y0 = rows[i][2];
         float x0 = rows[i][3];
         float y1 = rows[i][4];
         float x1 = rows[i][5];
-        kod_box *box;
+        kod_box candidate;
+        kod_box *box = &candidate;
 
         /* Not-a-number passes every comparison written the usual way and
          * turns into an arbitrary int; a broken or hostile tool must not
@@ -1191,7 +1221,6 @@ static bool take_reply(kod_detector *detector)
         y0 = y0 * (float)detector->size - (float)placement.offset_y;
         y1 = y1 * (float)detector->size - (float)placement.offset_y;
 
-        box = &detector->collected[detector->collected_count];
         box->class_id = class_id;
         box->score = score;
         box->region = (int)slot;
@@ -1215,7 +1244,16 @@ static bool take_reply(kod_detector *detector)
         if (box->at.w <= 0 || box->at.h <= 0) {
             continue;
         }
-        detector->collected_count++;
+        if (detector->collected_count == detector->collected_capacity) {
+            if (detector->collected_capacity > SIZE_MAX / sizeof(candidate) / 2u)
+                return fail(detector, "too many detections");
+            size_t capacity = detector->collected_capacity ? 2 * detector->collected_capacity : KOD_BOX_MAX;
+            kod_box *more = realloc(detector->collected, capacity * sizeof(candidate));
+            if (!more) return fail(detector, "out of memory for detections");
+            detector->collected = more;
+            detector->collected_capacity = capacity;
+        }
+        detector->collected[detector->collected_count++] = candidate;
     }
     return true;
 }
@@ -1248,33 +1286,29 @@ static float overlap(const kod_rect *a, const kod_rect *b)
  * that a tight crop scores 0.9 and a wide one scores 0.4 is a car,
  * reported once, at 0.9.
  */
-static void dedupe(kod_box *boxes, size_t *count)
+static int by_score(const void *left, const void *right)
 {
-    for (size_t i = 0u; i < *count; i++) {
-        for (size_t j = i + 1u; j < *count;) {
-            if (boxes[i].class_id == boxes[j].class_id &&
-                overlap(&boxes[i].at, &boxes[j].at) > 0.45f) {
-                if (boxes[j].score > boxes[i].score) {
-                    boxes[i] = boxes[j];
-                }
-                boxes[j] = boxes[*count - 1u];
-                (*count)--;
-                continue;
-            }
-            j++;
-        }
-    }
+    const kod_box *a = left, *b = right;
+    if (a->score != b->score) return a->score > b->score ? -1 : 1;
+    if (a->region != b->region) return a->region < b->region ? -1 : 1;
+    return 0;
 }
 
 static size_t deliver(kod_detector *detector, kod_box *out, size_t capacity)
 {
-    size_t written = detector->collected_count;
-
-    dedupe(detector->collected, &written);
-    if (written > capacity) {
-        written = capacity;
+    size_t written = 0;
+    if (capacity > KOD_BOX_MAX) capacity = KOD_BOX_MAX;
+    if (detector->collected_count > 1)
+        qsort(detector->collected, detector->collected_count, sizeof(*out), by_score);
+    for (size_t i = 0; i < detector->collected_count && written < capacity; ++i) {
+        const kod_box *candidate = &detector->collected[i];
+        size_t j;
+        for (j = 0; j < written; ++j) {
+            if (out[j].class_id == candidate->class_id &&
+                overlap(&out[j].at, &candidate->at) > 0.45f) break;
+        }
+        if (j == written) out[written++] = *candidate;
     }
-    (void)memcpy(out, detector->collected, written * sizeof(*out));
     detector->collected_count = 0u;
     detector->batch = 0u;
     detector->sent = 0u;
