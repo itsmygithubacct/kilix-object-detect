@@ -124,6 +124,8 @@ kilix-look --selftest
   --seconds N     stop after this long        --fast         read a file flat out
 ```
 
+Image acquisition has a 30-second default deadline. Override it with `--seconds`.
+
 `--render` writes the first frame that found something, because a full-screen
 program that can only be judged by looking at it cannot be judged on a build
 server — and a picture of an empty driveway proves only that the program

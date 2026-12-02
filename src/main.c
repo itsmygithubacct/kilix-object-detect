@@ -187,7 +187,7 @@ static int command_image(const char *path, const settings *options)
     char safe[KOD_PATH_MAX];
 
     kod_redact(path, safe, sizeof(safe));
-    frame = kod_grab(path, &width, &height, &reason);
+    frame = kod_grab(path, &width, &height, options->seconds, &reason);
     if (frame == NULL) {
         (void)fprintf(stderr, "kilix-look: %s: %s\n", safe,
                       reason != NULL ? reason : "cannot read it");
@@ -218,6 +218,9 @@ static int command_image(const char *path, const settings *options)
         kod_draw_labels(frame, width, height, boxes, count);
         if (kod_write_ppm(options->render, frame, width, height)) {
             (void)printf("%s\n", options->render);
+        } else {
+            (void)fprintf(stderr, "kilix-look: cannot write %s\n", options->render);
+            status = 1;
         }
     }
     kod_close(detector);

@@ -4,6 +4,9 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
+#include <time.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -133,9 +136,28 @@ bool kod_reader_close(kod_reader *reader, bool cancel)
 }
 
 /* ffmpeg writes the selected, autorotated frame as one binary PPM. */
-static bool read_bytes(int fd, uint8_t *out, size_t length)
+static int64_t monotonic_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int remaining_ms(int64_t deadline)
+{
+    int64_t left = deadline - monotonic_ms();
+    return left <= 0 ? 0 : left > INT_MAX ? INT_MAX : (int)left;
+}
+
+static bool read_bytes(int fd, uint8_t *out, size_t length, int64_t deadline)
 {
     while (length > 0u) {
+        struct pollfd ready = {fd, POLLIN, 0};
+        int left = remaining_ms(deadline);
+        if (left == 0) return false;
+        int rc = poll(&ready, 1, left);
+        if (rc < 0 && errno == EINTR) continue;
+        if (rc <= 0) return false;
         ssize_t n = read(fd, out, length);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) return false;
@@ -145,12 +167,12 @@ static bool read_bytes(int fd, uint8_t *out, size_t length)
     return true;
 }
 
-static bool ppm_header(int fd, int *width, int *height)
+static bool ppm_header(int fd, int *width, int *height, int64_t deadline)
 {
     char header[80];
     int lines = 0;
     for (size_t i = 0; i + 1 < sizeof(header); ++i) {
-        if (!read_bytes(fd, (uint8_t *)&header[i], 1)) return false;
+        if (!read_bytes(fd, (uint8_t *)&header[i], 1, deadline)) return false;
         if (header[i] == '\n' && ++lines == 3) {
             int consumed = 0;
             header[i + 1] = 0;
@@ -161,8 +183,28 @@ static bool ppm_header(int fd, int *width, int *height)
     return false;
 }
 
-uint8_t *kod_grab(const char *source, int *width, int *height, const char **reason)
+static bool finish_frame(kod_reader *reader, int64_t deadline)
 {
+    int status;
+    while (remaining_ms(deadline) > 0) {
+        pid_t ended = waitpid(reader->child, &status, WNOHANG);
+        if (ended == reader->child) {
+            reader->child = 0;
+            close(reader->fd);
+            return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        }
+        if (ended < 0 && errno != EINTR) break;
+        struct timespec pause = {0, 5000000};
+        nanosleep(&pause, NULL);
+    }
+    (void)kod_reader_close(reader, true);
+    return false;
+}
+
+uint8_t *kod_grab(const char *source, int *width, int *height, int seconds,
+                  const char **reason)
+{
+    int64_t deadline = monotonic_ms() + (int64_t)(seconds > 0 ? seconds : 30) * 1000;
     kod_reader reader = {0};
     char *args[] = {"ffmpeg", "-nostdin", "-v", "error", "-i", (char *)source,
                     "-map", "0:v:0", "-frames:v", "1", "-vcodec", "ppm",
@@ -172,13 +214,15 @@ uint8_t *kod_grab(const char *source, int *width, int *height, const char **reas
 
     uint8_t *frame = NULL;
     size_t pixels = 0;
-    if (ppm_header(reader.fd, width, height) &&
+    if (ppm_header(reader.fd, width, height, deadline) &&
         (size_t)*width <= SIZE_MAX / 4u / (size_t)*height) {
         pixels = (size_t)*width * (size_t)*height;
         frame = malloc(pixels * 4u);
     }
-    bool complete = frame != NULL && read_bytes(reader.fd, frame, pixels * 3u);
-    if (!kod_reader_close(&reader, !complete) || !complete) {
+    bool complete = frame != NULL && read_bytes(reader.fd, frame, pixels * 3u, deadline);
+    if (!complete || !finish_frame(&reader, deadline)) {
+        if (reader.child > 0) (void)kod_reader_close(&reader, true);
+        if (reason && remaining_ms(deadline) == 0) *reason = "image acquisition timed out";
         free(frame);
         return NULL;
     }

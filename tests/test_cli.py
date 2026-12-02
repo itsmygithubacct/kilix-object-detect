@@ -126,6 +126,23 @@ class Commands(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(dest.read_bytes(), expected)
 
+    def test_image_timeout_and_failed_render(self):
+        import time
+        header = "printf 'P6\\n64 64\\n255\\n'"
+        for prefix in ("", header+";", header+"; head -c 12288 /dev/zero;"):
+            with self.subTest(prefix=prefix):
+                self.tool("ffmpeg", prefix + " exec sleep 4")
+                start = time.monotonic()
+                r = self.run_look("image","unused","--seconds","1")
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("timed out",r.stderr)
+                self.assertLess(time.monotonic()-start, 2.5)
+        self.tool("ffmpeg",header+"; head -c 12288 /dev/zero")
+        dest = self.path/"missing"/"out.ppm"
+        r = self.run_look("image","fixture","--render",dest)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(str(dest),r.stderr)
+
     def test_image_display_redacts_both_outcomes(self):
         source = "rtsp://fixture:synthetic-marker@example.invalid/input"
         for ok in (False, True):

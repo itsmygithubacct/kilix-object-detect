@@ -45,7 +45,7 @@ void kod_redact(const char *source, char *out, size_t size);
  * frame and then end-of-file, which every supervisor in this family
  * correctly treats as a dead source.
  */
-uint8_t *kod_grab(const char *source, int *width, int *height,
+uint8_t *kod_grab(const char *source, int *width, int *height, int seconds,
                   const char **reason);
 
 /* Labels over the boxes.  The outlines themselves are kod_draw_boxes(),
