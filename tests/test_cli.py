@@ -170,6 +170,37 @@ class Commands(unittest.TestCase):
         self.assertTrue(marker.exists())
         self.assertEqual(r.returncode,0,r.stderr)
 
+    def test_quiet_logs_use_separate_files_in_fresh_data_home(self):
+        import shutil
+        import shlex
+        clip = self.path/"streams.mkv"
+        ffmpeg = shutil.which("ffmpeg")
+        subprocess.run([ffmpeg,"-v","error","-f","lavfi","-i","color=s=64x64:r=20",
+                        "-f","lavfi","-i","anullsrc=r=16000:cl=mono","-t","3",
+                        "-threads","1","-c:v","ffv1","-c:a","pcm_s16le",clip],check=True)
+        self.tool("ffmpeg", 'case " $* " in *" s16le "*) echo audio-marker >&2;; esac\n'
+                            + "exec " + shlex.quote(ffmpeg) + ' "$@"')
+        self.tool("object-model", "echo object-marker >&2\nexec python3 "
+                  + shlex.quote(str(ROOT/"tests/fake_detect.py")) + ' "$@"')
+        classifier = self.path/"audio.py"
+        classifier.write_text("import sys\nprint('class-marker',file=sys.stderr,flush=True)\n"
+                              "while sys.stdin.buffer.read(32000):\n"
+                              " sys.stdout.buffer.write(bytes(480)); sys.stdout.buffer.flush()\n")
+        del self.env["KILIX_LOOK_HOME"]
+        self.env.update(KILIX_OBJECT_DETECTOR="object-model",
+                        KILIX_SOUND_CLASSIFIER=f"python3 {classifier}",
+                        XDG_DATA_HOME=str(self.path/"data"), TEST_BUSY_MARKER=str(clip))
+        r = subprocess.run([ROOT/"build/watch-slot","watch",clip,"--listen","--whole-frame",
+                            "--decode","64x64","--seconds","5"],env=self.env,input=b"q",
+                           capture_output=True,timeout=10)
+        self.assertEqual(r.returncode,0,r.stderr)
+        logs = self.path/"data/gpu_terminal/kilix-object-detect"
+        for name, marker in (("detect.log","object-marker"),("classify.log","class-marker"),
+                             ("ffmpeg-audio.log","audio-marker")):
+            content = (logs/name).read_text()
+            self.assertIn(marker,content)
+            self.assertEqual(content.count("-marker"),1)
+
     def test_image_display_redacts_both_outcomes(self):
         source = "rtsp://fixture:synthetic-marker@example.invalid/input"
         for ok in (False, True):

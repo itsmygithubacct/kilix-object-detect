@@ -152,7 +152,8 @@ static bool open_detector(kod_detector **detector, const settings *options,
     kod_options_init(&detector_options);
     detector_options.size = options->size;
     detector_options.min_score = options->threshold;
-    if (quiet && kod_paths_file(log_path, sizeof(log_path), "detect.log")) {
+    if (quiet) {
+        if (!kod_paths_file(log_path, sizeof(log_path), "detect.log")) return false;
         /* A full-screen view owns the terminal, and one line from a model
          * loader corrupts it. */
         detector_options.log_path = log_path;
@@ -324,17 +325,21 @@ static bool pipeline_start(pipeline *run, const char *source,
     }
     if (options->listen) {
         ksd_options sound_options;
-        char log_path[KOD_PATH_MAX];
+        char audio_log[KOD_PATH_MAX], classifier_log[KOD_PATH_MAX];
 
         ksd_options_init(&sound_options);
         sound_options.nonblocking = watch;
         sound_options.min_score = options->sound_threshold;
-        if (kod_paths_file(log_path, sizeof(log_path), "ffmpeg-audio.log")) {
-            sound_options.log_path = log_path;
+        if (kod_paths_file(audio_log, sizeof(audio_log), "ffmpeg-audio.log")) {
+            sound_options.log_path = audio_log;
         }
-        if (quiet &&
-            kod_paths_file(log_path, sizeof(log_path), "classify.log")) {
-            sound_options.classifier_log_path = log_path;
+        if (quiet) {
+            if (!sound_options.log_path ||
+                !kod_paths_file(classifier_log, sizeof(classifier_log), "classify.log")) {
+                pipeline_stop(run);
+                return false;
+            }
+            sound_options.classifier_log_path = classifier_log;
         }
         /* Its own ffmpeg, its own connection.  A second pull of audio
          * only is a fraction of the video one, and sharing would mean a

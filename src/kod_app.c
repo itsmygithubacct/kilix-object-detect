@@ -18,56 +18,46 @@
 
 /* ---------------------------------- paths -------------------------------- */
 
+static bool ensure_directory(const char *path)
+{
+    if (mkdir(path, 0700) == 0) return true;
+    struct stat info;
+    return errno == EEXIST && stat(path, &info) == 0 && S_ISDIR(info.st_mode);
+}
+
 bool kod_paths_home(char *out, size_t size)
 {
-    const char *override_home = getenv("KILIX_LOOK_HOME");
-
-    if (out == NULL || size == 0u) {
-        return false;
-    }
-    if (override_home != NULL && override_home[0] != '\0') {
-        if (snprintf(out, size, "%s", override_home) < 0) {
-            return false;
-        }
-    } else {
-        const char *base = getenv("XDG_DATA_HOME");
-
-        if (base != NULL && base[0] != '\0') {
-            if (snprintf(out, size, "%s/gpu_terminal/kilix-object-detect",
-                         base) < 0) {
-                return false;
-            }
-        } else {
-            const char *home = getenv("HOME");
-
-            if (home == NULL || home[0] == '\0') {
-                return false;
-            }
-            if (snprintf(out, size,
-                         "%s/.local/gpu_terminal/kilix-object-detect",
-                         home) < 0) {
-                return false;
-            }
+    if (out == NULL || size == 0) return false;
+    const char *base = getenv("KILIX_LOOK_HOME");
+    const char *suffix = "";
+    if (base == NULL || !*base) {
+        base = getenv("XDG_DATA_HOME");
+        suffix = "/gpu_terminal/kilix-object-detect";
+        if (base == NULL || !*base) {
+            base = getenv("HOME");
+            suffix = "/.local/gpu_terminal/kilix-object-detect";
         }
     }
-    if (mkdir(out, 0700) != 0) {
-        struct stat info;
-
-        if (stat(out, &info) != 0 || !S_ISDIR(info.st_mode)) {
-            return false;
+    if (base == NULL || !*base) return false;
+    int n = snprintf(out, size, "%s%s", base, suffix);
+    if (n < 0 || (size_t)n >= size) return false;
+    for (char *at = out + 1; *at; ++at) {
+        if (*at == '/' && at[-1] != '/') {
+            *at = 0;
+            bool ok = ensure_directory(out);
+            *at = '/';
+            if (!ok) return false;
         }
     }
-    return true;
+    return ensure_directory(out);
 }
 
 bool kod_paths_file(char *out, size_t size, const char *name)
 {
     char home[KOD_PATH_MAX];
-
-    if (out == NULL || name == NULL || !kod_paths_home(home, sizeof(home))) {
-        return false;
-    }
-    return snprintf(out, size, "%s/%s", home, name) > 0;
+    if (!out || !name || !kod_paths_home(home, sizeof(home))) return false;
+    int n = snprintf(out, size, "%s/%s", home, name);
+    return n >= 0 && (size_t)n < size;
 }
 
 void kod_redact(const char *source, char *out, size_t size)
