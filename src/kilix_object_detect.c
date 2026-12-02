@@ -211,6 +211,13 @@ static int compare_area(const void *left, const void *right)
     return 0;
 }
 
+static int crop_origin(int64_t start, int side, int frame)
+{
+    if (start < 0) return 0;
+    if (start > frame - side) return frame - side;
+    return (int)start;
+}
+
 size_t kod_regions(
     const kod_rect *motion, size_t count, int frame_width, int frame_height,
     int min_size, kod_rect *out, size_t capacity, size_t *dropped)
@@ -277,43 +284,34 @@ size_t kod_regions(
     qsort(merged, merged_count, sizeof(merged[0]), compare_area);
 
     for (size_t i = 0u; i < merged_count; i++) {
-        kod_rect region = merged[i];
-        int side;
-        int centre_x;
-        int centre_y;
+        const kod_rect r = merged[i];
+        const int limit = frame_width < frame_height ? frame_width : frame_height;
+        int64_t padded = (int64_t)(r.w > r.h ? r.w : r.h) * 6 / 5;
+        if (padded < min_size) padded = min_size;
+        int side = padded > limit ? limit : (int)padded;
 
-        if (written == capacity) {
-            if (dropped != NULL) {
-                (*dropped)++;
+        /* A square can need tiling along the frame's longer dimension. */
+        const bool horizontal = r.w > side;
+        int first_x = crop_origin((int64_t)r.x + (r.w > side ? 0 : (r.w-side)/2),
+                                  side, frame_width);
+        int first_y = crop_origin((int64_t)r.y + (r.h > side ? 0 : (r.h-side)/2),
+                                  side, frame_height);
+        int start = horizontal ? first_x : first_y;
+        int last = horizontal ? crop_origin((int64_t)r.x+r.w-side, side, frame_width)
+                              : crop_origin((int64_t)r.y+r.h-side, side, frame_height);
+        for (;;) {
+            kod_rect tile = {horizontal ? start : first_x, horizontal ? first_y : start,
+                             side, side};
+            size_t j = 0;
+            while (j < written && (out[j].x != tile.x || out[j].y != tile.y ||
+                                   out[j].w != side)) ++j;
+            if (j == written) {
+                if (written < capacity) out[written++] = tile;
+                else if (dropped != NULL) ++*dropped;
             }
-            continue;
+            if (start >= last) break;
+            start += last - start > side ? side : last - start;
         }
-        /* A fifth again as wide as what moved: a box drawn tight around
-         * the moving pixels of a person is a box around their legs. */
-        side = (region.w > region.h ? region.w : region.h) * 6 / 5;
-        if (side < min_size) {
-            side = min_size;
-        }
-        if (side > frame_width) { side = frame_width; }
-        if (side > frame_height) { side = frame_height; }
-
-        centre_x = region.x + region.w / 2;
-        centre_y = region.y + region.h / 2;
-        region.x = centre_x - side / 2;
-        region.y = centre_y - side / 2;
-        region.w = side;
-        region.h = side;
-        /* Shifted into the frame rather than shrunk: a square that leaves
-         * the edge stays square, which is what the model was given. */
-        if (region.x < 0) { region.x = 0; }
-        if (region.y < 0) { region.y = 0; }
-        if (region.x + side > frame_width) {
-            region.x = frame_width - side;
-        }
-        if (region.y + side > frame_height) {
-            region.y = frame_height - side;
-        }
-        out[written++] = region;
     }
     return written;
 }

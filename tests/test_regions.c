@@ -185,6 +185,20 @@ static bool test_too_many_are_dropped_and_counted(void)
     return true;
 }
 
+static bool test_wide_and_duplicate_crops(void)
+{
+    kod_rect band = rect(0, 100, 640, 60), out[8];
+    size_t dropped;
+    size_t count = kod_regions(&band, 1, 640, 360, 320, out, 8, &dropped);
+    CHECK(count == 2 && dropped == 0);
+    CHECK(out[0].x == 0 && out[1].x + out[1].w == 640);
+    CHECK(out[0].w >= out[1].x);
+    kod_rect motion[] = {{2,2,12,12}, {100,40,10,10}, {231,170,14,14}};
+    count = kod_regions(motion, 3, 320, 320, 320, out, 1, &dropped);
+    CHECK(count == 1 && dropped == 0);
+    return true;
+}
+
 static bool test_rejections(void)
 {
     kod_rect motion = rect(10, 10, 20, 20);
@@ -242,6 +256,7 @@ int main(void)
         {"a chain merges", test_a_chain_merges},
         {"too many are dropped and counted",
          test_too_many_are_dropped_and_counted},
+        {"wide motion and duplicate crops", test_wide_and_duplicate_crops},
         {"rejections", test_rejections},
         {"the allowlist", test_the_allowlist}
     };
