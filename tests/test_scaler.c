@@ -230,12 +230,26 @@ static bool test_a_crowd_of_random_rectangles(void)
     return true;
 }
 
+static bool test_white_average(void)
+{
+    kod_rect crop = {0,0,4112,4112};
+    size_t bytes = (size_t)crop.w * (size_t)crop.h * 4u;
+    uint8_t *frame = malloc(bytes), sample[4];
+    CHECK(frame != NULL);
+    memset(frame, 255, bytes);
+    kod_scale_into_square(frame, crop.w, crop.h, &crop, sample, 1);
+    free(frame);
+    CHECK(sample[0] == 255 && sample[1] == 255 && sample[2] == 255);
+    return true;
+}
+
 int main(void)
 {
     const struct {
         const char *name;
         bool (*function)(void);
     } tests[] = {
+        {"large white average", test_white_average},
         {"letterboxed whole frames", test_letterboxed_whole_frames},
         {"the awkward rectangles", test_the_awkward_rectangles},
         {"a crowd of random rectangles", test_a_crowd_of_random_rectangles}

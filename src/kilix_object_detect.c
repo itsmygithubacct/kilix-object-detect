@@ -903,10 +903,10 @@ static fit scale_into_square(
                 (void)memset(line + left_bytes + (size_t)drawn_w * 4u, 0,
                              right_bytes);
                 for (int x = 0; x < drawn_w; x++) {
-                    uint32_t blue = 0u;
-                    uint32_t green = 0u;
-                    uint32_t red = 0u;
-                    uint32_t taken = 0u;
+                    uint64_t blue = 0u;
+                    uint64_t green = 0u;
+                    uint64_t red = 0u;
+                    uint64_t taken = 0u;
 
                     for (int sy_at = from_y0; sy_at < from_y1; sy_at++) {
                         const uint8_t *pixel =
@@ -940,10 +940,10 @@ static fit scale_into_square(
             const int from_y0 = from->y + (int)((float)y * placement.scale);
             int from_x1 = from->x + (int)((float)(x + 1) * placement.scale);
             int from_y1 = from->y + (int)((float)(y + 1) * placement.scale);
-            uint32_t blue = 0u;
-            uint32_t green = 0u;
-            uint32_t red = 0u;
-            uint32_t taken = 0u;
+            uint64_t blue = 0u;
+            uint64_t green = 0u;
+            uint64_t red = 0u;
+            uint64_t taken = 0u;
             uint8_t *target;
 
             if (from_x1 <= from_x0) { from_x1 = from_x0 + 1; }
@@ -1107,6 +1107,16 @@ static read_outcome read_all(int fd, uint8_t *bytes, size_t size,
  * and because it is the half that needs the caller's frame.  What the
  * caller cannot afford is the other half: waiting for the model.
  */
+static bool valid_regions(const kod_rect *regions, size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        const kod_rect r = regions[i];
+        if (r.w <= 0 || r.h <= 0 || (int64_t)r.x + r.w > INT_MAX ||
+            (int64_t)r.y + r.h > INT_MAX) return false;
+    }
+    return true;
+}
+
 static bool scale_all(
     kod_detector *detector, const uint8_t *bgra, int width, int height,
     const kod_rect *regions, size_t count)
@@ -1224,26 +1234,25 @@ static bool take_reply(kod_detector *detector)
         box->class_id = class_id;
         box->score = score;
         box->region = (int)slot;
-        box->at.x = region->x + (int)(x0 * placement.scale);
-        box->at.y = region->y + (int)(y0 * placement.scale);
-        box->at.w = (int)((x1 - x0) * placement.scale);
-        box->at.h = (int)((y1 - y0) * placement.scale);
-        if (box->at.w <= 0 || box->at.h <= 0) {
-            continue;   /* a degenerate row is not a detection */
-        }
-        /* Clamped into the frame: a box mapped out of a letterboxed crop
-         * can land a pixel or two outside it. */
-        if (box->at.x < 0) { box->at.w += box->at.x; box->at.x = 0; }
-        if (box->at.y < 0) { box->at.h += box->at.y; box->at.y = 0; }
-        if (box->at.x + box->at.w > width) {
-            box->at.w = width - box->at.x;
-        }
-        if (box->at.y + box->at.h > height) {
-            box->at.h = height - box->at.y;
-        }
-        if (box->at.w <= 0 || box->at.h <= 0) {
-            continue;
-        }
+        /* Intersect against the drawn content before undoing the fit.
+         * The unused square pixels have no corresponding frame pixels. */
+        int drawn_w = (int)((float)region->w / placement.scale);
+        int drawn_h = (int)((float)region->h / placement.scale);
+        x0 = fmaxf(0, x0);
+        y0 = fmaxf(0, y0);
+        x1 = fminf((float)drawn_w, x1);
+        y1 = fminf((float)drawn_h, y1);
+        if (x1 <= x0 || y1 <= y0) continue;
+        double left = fmax(0, region->x + (double)x0 * placement.scale);
+        double top = fmax(0, region->y + (double)y0 * placement.scale);
+        double right = fmin(width, region->x + fmin(region->w, (double)x1 * placement.scale));
+        double bottom = fmin(height, region->y + fmin(region->h, (double)y1 * placement.scale));
+        if (right <= left || bottom <= top) continue;
+        box->at.x = (int)left;
+        box->at.y = (int)top;
+        box->at.w = (int)right - box->at.x;
+        box->at.h = (int)bottom - box->at.y;
+        if (box->at.w <= 0 || box->at.h <= 0) continue;
         if (detector->collected_count == detector->collected_capacity) {
             if (detector->collected_capacity > SIZE_MAX / sizeof(candidate) / 2u)
                 return fail(detector, "too many detections");
@@ -1381,6 +1390,8 @@ bool kod_detect_regions(
     if (regions == NULL || region_count == 0u) {
         return true;   /* nothing moved: not an error, and not a detection */
     }
+    if (!valid_regions(regions, region_count))
+        return refuse(detector, "invalid crop geometry");
     /*
      * However many regions arrive, every one of them is inferred.
      *
@@ -1447,6 +1458,9 @@ bool kod_offer(
          * the time.  It must not poison the detector's error. */
         return false;
     }
+    size_t used = region_count < KOD_REGION_MAX ? region_count : KOD_REGION_MAX;
+    if (!valid_regions(regions, used))
+        return refuse(detector, "invalid crop geometry");
     if (!scale_all(detector, bgra, width, height, regions, region_count)) {
         return false;
     }

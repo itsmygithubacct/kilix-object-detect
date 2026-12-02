@@ -361,6 +361,27 @@ static bool test_a_dead_detector_is_survivable(void)
     return true;
 }
 
+static bool test_crop_content_bounds(void)
+{
+    kod_detector *detector;
+    uint8_t *frame = blank();
+    kod_rect crop = {100,100,200,80}, empty = {0,0,0,0};
+    kod_box boxes[KOD_BOX_MAX];
+    size_t count;
+    CHECK(frame != NULL && setenv("FAKE_BOX", ".05,.1,.15,.3", 1) == 0);
+    CHECK(start(&detector, .25f));
+    unsetenv("FAKE_BOX");
+    CHECK(kod_detect_regions(detector, frame, W, H, &crop, 1, boxes, KOD_BOX_MAX, &count));
+    CHECK(count == 0);
+    CHECK(!kod_detect_regions(detector, frame, W, H, &empty, 1, boxes, KOD_BOX_MAX, &count));
+    CHECK(!kod_offer(detector, frame, W, H, &empty, 1));
+    CHECK(kod_crops(detector) == 1);
+    CHECK(kod_detect_regions(detector, frame, W, H, &crop, 1, boxes, KOD_BOX_MAX, &count));
+    kod_close(detector);
+    free(frame);
+    return true;
+}
+
 static bool test_rejections(void)
 {
     kod_detector *detector = NULL;
@@ -598,6 +619,7 @@ int main(void)
          test_only_probability_scores_are_admitted},
         {"a dead detector is survivable",
          test_a_dead_detector_is_survivable},
+        {"crop content bounds", test_crop_content_bounds},
         {"rejections", test_rejections},
         {"offering does not wait", test_offering_does_not_wait},
         {"the reply deadline is total", test_the_reply_deadline_is_total},
