@@ -105,13 +105,13 @@ $(CMD_OBJECTS): $(MOTION_HEADER)
 
 ifeq ($(MOTION_STAGED),)
 # Build output stays under our build directory so the submodule stays clean.
-$(MOTION_HEADER) $(MOTION_LINK_INPUTS) &:
+$(MOTION_HEADER) $(MOTION_LINK_INPUTS) &: $(MOTION)/Makefile $(MOTION)/src/kilix_motion_detect.c $(MOTION)/include/kilix_motion_detect.h
 	@test -f $(MOTION)/include/kilix_motion_detect.h || { \
 		printf 'submodules missing; run: git submodule update --init --recursive\n' >&2; \
 		exit 1; }
 	$(MAKE) --no-print-directory -C $(MOTION) \
 		BUILD_DIR=$(abspath $(BUILD_DIR))/motion-build \
-		PREFIX=$(F120_PREFIX) install
+		DESTDIR= PREFIX=$(F120_PREFIX) install
 endif
 
 $(STATIC_LIB): $(LIB_OBJECTS)
