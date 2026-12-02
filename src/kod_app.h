@@ -12,6 +12,16 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include <sys/types.h>
+
+typedef struct kod_reader {
+    pid_t child;
+    int fd;
+} kod_reader;
+
+bool kod_reader_open(kod_reader *reader, char *const argv[]);
+bool kod_reader_close(kod_reader *reader, bool cancel);
+
 #define KOD_PATH_MAX 1024
 
 /* The data directory, created 0700.  `KILIX_LOOK_HOME` overrides it. */

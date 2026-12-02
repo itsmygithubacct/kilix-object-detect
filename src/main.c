@@ -16,6 +16,8 @@
 #include "kilix_rtsp.h"
 #include "kilix_sound_detect.h"
 
+#include <errno.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -203,6 +205,10 @@ static int command_image(const char *path, const settings *options)
 
 typedef struct pipeline {
     krtsp_source *source;
+    kod_reader archive;
+    uint8_t *archive_frame;
+    size_t filled;
+    bool ended;
     kmd_detector *motion;
     kod_detector *detector;
     ksd_listener *sound;
@@ -224,12 +230,14 @@ static void pipeline_stop(pipeline *run)
     ksd_close(run->sound);
     kod_close(run->detector);
     kmd_detector_free(run->motion);
+    if (run->archive.child > 0) (void)kod_reader_close(&run->archive, true);
+    free(run->archive_frame);
     krtsp_source_stop(run->source);
     (void)memset(run, 0, sizeof(*run));
 }
 
 static bool pipeline_start(pipeline *run, const char *source,
-                           const settings *options, bool quiet)
+                           const settings *options, bool quiet, bool archive)
 {
     krtsp_source_options source_options;
     kmd_config motion_config;
@@ -250,7 +258,23 @@ static bool pipeline_start(pipeline *run, const char *source,
     source_options.letterbox = true;
     /* Scanning wants through the file; watching wants to see it. */
     source_options.realtime = !options->fast;
-    if (!krtsp_source_start(&run->source, source, &source_options)) {
+    if (archive) {
+        char filter[180];
+        snprintf(filter, sizeof(filter),
+                 "scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2",
+                 options->decode_width, options->decode_height,
+                 options->decode_width, options->decode_height);
+        char *args[] = {"ffmpeg", "-nostdin", "-v", "error", "-xerror",
+                        "-readrate", options->fast ? "0" : "1", "-i", (char *)source,
+                        "-map", "0:v:0", "-vf", filter, "-fps_mode", "passthrough",
+                        "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1", NULL};
+        size_t bytes = (size_t)options->decode_width * (size_t)options->decode_height * 4u;
+        run->archive_frame = malloc(bytes);
+        if (run->archive_frame == NULL || !kod_reader_open(&run->archive, args)) {
+            pipeline_stop(run);
+            return false;
+        }
+    } else if (!krtsp_source_start(&run->source, source, &source_options)) {
         return false;
     }
     run->width = source_options.width;
@@ -316,15 +340,34 @@ static bool pipeline_step(
 
     *box_count = 0u;
     *region_count = 0u;
-    krtsp_source_get_stats(run->source, &stats);
-    if (stats.frames == run->seen) {
-        return false;   /* nothing new since last time */
+    if (run->archive_frame != NULL) {
+        size_t bytes = (size_t)run->width * (size_t)run->height * 4u;
+        while (run->filled < bytes) {
+            struct pollfd descriptor = {run->archive.fd, POLLIN, 0};
+            if (poll(&descriptor, 1u, 20) == 0) return false;
+            ssize_t n = read(run->archive.fd, run->archive_frame + run->filled,
+                             bytes - run->filled);
+            if (n > 0) { run->filled += (size_t)n; continue; }
+            if (n < 0 && errno == EINTR) continue;
+            bool clean = kod_reader_close(&run->archive, n < 0);
+            run->ended = true;
+            run->failed = !clean || n < 0 || run->filled != 0 || run->frames == 0;
+            if (run->failed) snprintf(run->error, sizeof(run->error), "cannot decode archive");
+            return false;
+        }
+        pixels = run->archive_frame;
+        run->filled = 0;
+    } else {
+        krtsp_source_get_stats(run->source, &stats);
+        if (stats.frames == run->seen) {
+            return false;   /* nothing new since last time */
+        }
+        pixels = krtsp_source_borrow(run->source, &age_ms);
+        if (pixels == NULL) {
+            return false;
+        }
+        run->seen = stats.frames;
     }
-    pixels = krtsp_source_borrow(run->source, &age_ms);
-    if (pixels == NULL) {
-        return false;
-    }
-    run->seen = stats.frames;
     run->frames++;
     *frame = pixels;
     moved_count = kmd_detect(run->motion, pixels, motion,
@@ -338,7 +381,7 @@ static bool pipeline_step(
             run->failed = true;
             (void)snprintf(run->error, sizeof(run->error), "%s", kod_error(run->detector));
         }
-        krtsp_source_release(run->source);
+        if (run->source != NULL) krtsp_source_release(run->source);
         return true;
     }
     for (size_t i = 0u; i < moved_count && i < 32u; i++) {
@@ -357,7 +400,7 @@ static bool pipeline_step(
             (void)snprintf(run->error, sizeof(run->error), "%s", kod_error(run->detector));
         }
     }
-    krtsp_source_release(run->source);
+    if (run->source != NULL) krtsp_source_release(run->source);
     return true;
 }
 
@@ -404,7 +447,8 @@ static int command_scan(const char *source, const settings *options)
     (void)memset(sound_peak, 0, sizeof(sound_peak));
     kod_redact(source, safe, sizeof(safe));
     (void)printf("looking at %s\n", safe);
-    if (!pipeline_start(&run, source, options, false)) {
+    if (!pipeline_start(&run, source, options, false,
+                        strstr(source, "://") == NULL || strncmp(source, "file://", 7) == 0)) {
         (void)fprintf(stderr, "kilix-look: cannot open that source\n");
         return 1;
     }
@@ -419,6 +463,8 @@ static int command_scan(const char *source, const settings *options)
         }
         if (!pipeline_step(&run, options, &frame, boxes, &box_count, regions,
                            &region_count)) {
+            if (run.ended || run.failed) break;
+            if (run.archive_frame != NULL) continue;
             (void)nanosleep(&pause, NULL);
             if (krtsp_source_status(run.source) == KRTSP_FAILED) {
                 break;
@@ -505,7 +551,7 @@ static int command_watch(const char *source, const settings *options)
         labels[i] = ksd_label((int)i);
     }
     kod_redact(source, safe, sizeof(safe));
-    if (!pipeline_start(&run, source, options, !headless)) {
+    if (!pipeline_start(&run, source, options, !headless, false)) {
         (void)fprintf(stderr, "kilix-look: cannot open that source\n");
         return 1;
     }

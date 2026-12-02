@@ -4,6 +4,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -88,6 +90,47 @@ void kod_redact(const char *source, char *out, size_t size)
 }
 
 /* --------------------------------- grabbing ------------------------------ */
+
+/* One decoder, with stdout owned by the caller until close. */
+extern char **environ;
+
+bool kod_reader_open(kod_reader *reader, char *const argv[])
+{
+    int fds[2];
+    posix_spawn_file_actions_t actions;
+    if (pipe(fds) != 0) return false;
+    /* Keep file actions independent of which stdio descriptors were open. */
+    for (int i = 0; i < 2; ++i) {
+        int fd = fcntl(fds[i], F_DUPFD_CLOEXEC, 3);
+        if (fd < 0) { close(fds[0]); close(fds[1]); return false; }
+        close(fds[i]);
+        fds[i] = fd;
+    }
+    bool ok = false;
+    if (posix_spawn_file_actions_init(&actions) == 0) {
+        ok = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO) == 0 &&
+             posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null",
+                                              O_WRONLY, 0) == 0 &&
+             posix_spawnp(&reader->child, argv[0], &actions, NULL, argv, environ) == 0;
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    close(fds[1]);
+    if (!ok) { close(fds[0]); return false; }
+    reader->fd = fds[0];
+    return true;
+}
+
+bool kod_reader_close(kod_reader *reader, bool cancel)
+{
+    if (reader->child <= 0) return false;
+    close(reader->fd);
+    if (cancel) (void)kill(reader->child, SIGKILL);
+    int status;
+    pid_t ended;
+    do { ended = waitpid(reader->child, &status, 0); } while (ended < 0 && errno == EINTR);
+    reader->child = 0;
+    return ended > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
 
 /* The geometry of whatever this is, from ffprobe. */
 static bool probe_size(const char *source, int *width, int *height)

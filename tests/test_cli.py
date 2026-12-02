@@ -65,6 +65,26 @@ class Commands(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(r.stdout, b"")
 
+    def test_archive_is_consumed_once_in_order(self):
+        colors = list(range(20, 180, 20))
+        clip = self.path / "sequence.mkv"
+        raw = b"".join(bytes([v,v,v,255]) * 4096 for v in colors)
+        subprocess.run(["ffmpeg","-v","error","-f","rawvideo","-pix_fmt","bgra",
+                        "-s","64x64","-r","30","-i","pipe:0","-threads","1",
+                        "-c:v","ffv1",clip], input=raw, check=True)
+        provider = self.path / "slow.py"
+        provider.write_text("import sys,time\n"
+            "while frame := sys.stdin.buffer.read(16384):\n"
+            " with open(sys.argv[1],'a') as log: print(frame[0],file=log)\n"
+            " time.sleep(.04)\n sys.stdout.buffer.write(bytes(480)); sys.stdout.buffer.flush()\n")
+        seen = self.path / "seen"
+        self.env["KILIX_OBJECT_DETECTOR"] = f"python3 {provider} {seen}"
+        args = ["--decode","64x64","--size","64","--whole-frame","--fast","--seconds","3"]
+        result = self.run_look("scan",clip,*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([int(v) for v in seen.read_text().splitlines()], colors)
+        self.assertNotEqual(self.run_look("scan",self.path/"missing",*args).returncode, 0)
+
     def test_image_display_redacts_both_outcomes(self):
         source = "rtsp://fixture:synthetic-marker@example.invalid/input"
         self.tool("ffmpeg", "head -c 16384 /dev/zero")
