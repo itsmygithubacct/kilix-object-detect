@@ -158,13 +158,16 @@ static int command_image(const char *path, const settings *options)
     int height = 0;
     int status = 1;
 
+    char safe[KOD_PATH_MAX];
+
+    kod_redact(path, safe, sizeof(safe));
     frame = kod_grab(path, &width, &height, &reason);
     if (frame == NULL) {
-        (void)fprintf(stderr, "kilix-look: %s: %s\n", path,
+        (void)fprintf(stderr, "kilix-look: %s: %s\n", safe,
                       reason != NULL ? reason : "cannot read it");
         return 1;
     }
-    (void)printf("%s: %dx%d\n", path, width, height);
+    (void)printf("%s: %dx%d\n", safe, width, height);
     if (!open_detector(&detector, options, false)) {
         (void)fprintf(stderr, "kilix-look: no detector\n");
         free(frame);
