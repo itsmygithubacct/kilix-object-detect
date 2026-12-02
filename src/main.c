@@ -264,7 +264,7 @@ static void pipeline_stop(pipeline *run)
 }
 
 static bool pipeline_start(pipeline *run, const char *source,
-                           const settings *options, bool quiet, bool archive)
+                           const settings *options, bool quiet, bool archive, bool watch)
 {
     krtsp_source_options source_options;
     kmd_config motion_config;
@@ -327,6 +327,7 @@ static bool pipeline_start(pipeline *run, const char *source,
         char log_path[KOD_PATH_MAX];
 
         ksd_options_init(&sound_options);
+        sound_options.nonblocking = watch;
         sound_options.min_score = options->sound_threshold;
         if (kod_paths_file(log_path, sizeof(log_path), "ffmpeg-audio.log")) {
             sound_options.log_path = log_path;
@@ -475,7 +476,7 @@ static int command_scan(const char *source, const settings *options)
     kod_redact(source, safe, sizeof(safe));
     (void)printf("looking at %s\n", safe);
     if (!pipeline_start(&run, source, options, false,
-                        strstr(source, "://") == NULL || strncmp(source, "file://", 7) == 0)) {
+                        strstr(source, "://") == NULL || strncmp(source, "file://", 7) == 0, false)) {
         (void)fprintf(stderr, "kilix-look: cannot open that source\n");
         return 1;
     }
@@ -577,7 +578,7 @@ static int command_watch(const char *source, const settings *options)
         labels[i] = ksd_label((int)i);
     }
     kod_redact(source, safe, sizeof(safe));
-    if (!pipeline_start(&run, source, options, !headless, false)) {
+    if (!pipeline_start(&run, source, options, !headless, false, true)) {
         (void)fprintf(stderr, "kilix-look: cannot open that source\n");
         return 1;
     }
@@ -605,6 +606,10 @@ static int command_watch(const char *source, const settings *options)
         if (ui != NULL && kod_ui_key(ui) == 'q') {
             break;
         }
+        if (run.sound != NULL) {
+            (void)sound_step(&run, sound);
+        }
+        if (run.failed) break;
         if (!pipeline_step(&run, options, copy, boxes, &box_count, regions,
                            &region_count)) {
             (void)nanosleep(&pause, NULL);
@@ -612,9 +617,6 @@ static int command_watch(const char *source, const settings *options)
                 break;
             }
             continue;
-        }
-        if (run.sound != NULL) {
-            (void)sound_step(&run, sound);
         }
         if (run.failed) break;
         if (options->regions) {

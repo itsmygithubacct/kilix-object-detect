@@ -19,3 +19,35 @@ void __wrap_krtsp_source_release(krtsp_source *source)
     __real_krtsp_source_release(source);
     memset(slot, 192, sizeof(slot));
 }
+
+/* A headless terminal for testing input while the classifier is busy. */
+#include "kod_ui.h"
+#include <stdlib.h>
+#include <unistd.h>
+static int busy_frames;
+bool __wrap_kod_ui_open(kod_ui **ui);
+void __wrap_kod_ui_close(kod_ui *ui);
+int __wrap_kod_ui_key(kod_ui *ui);
+bool __wrap_kod_ui_present(kod_ui *ui, const uint8_t *bgra, int width, int height,
+                           const kod_ui_status *status);
+bool __wrap_kod_ui_open(kod_ui **ui)
+{
+    *ui = (kod_ui *)(void *)&busy_frames;
+    return true;
+}
+void __wrap_kod_ui_close(kod_ui *ui) { (void)ui; }
+int __wrap_kod_ui_key(kod_ui *ui)
+{
+    (void)ui;
+    char key;
+    if (busy_frames >= 2 && read(STDIN_FILENO, &key, 1) == 1) return key;
+    return 0;
+}
+bool __wrap_kod_ui_present(kod_ui *ui, const uint8_t *bgra, int width, int height,
+                           const kod_ui_status *status)
+{
+    (void)ui; (void)bgra; (void)width; (void)height; (void)status;
+    const char *marker = getenv("TEST_BUSY_MARKER");
+    if (marker && access(marker, F_OK) == 0) ++busy_frames;
+    return true;
+}

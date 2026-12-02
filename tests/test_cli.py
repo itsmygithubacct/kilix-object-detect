@@ -152,6 +152,24 @@ class Commands(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(str(dest),r.stderr)
 
+    def test_watch_remains_responsive_during_classification(self):
+        clip = self.path/"sound.mkv"
+        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=s=64x64:r=20",
+                        "-f","lavfi","-i","anullsrc=r=16000:cl=mono","-t","4",
+                        "-threads","1","-c:v","ffv1","-c:a","pcm_s16le",clip],check=True)
+        marker = self.path/"classifying"
+        classifier = self.path/"slow.py"
+        classifier.write_text("import os,sys,time\ntime.sleep(.2)\n"
+            "assert len(sys.stdin.buffer.read(32000)) == 32000\n"
+            "open(os.environ['TEST_BUSY_MARKER'],'w').close()\ntime.sleep(8)\n")
+        self.env.update(TEST_BUSY_MARKER=str(marker),
+                        KILIX_SOUND_CLASSIFIER=f"python3 {classifier}")
+        r = subprocess.run([ROOT/"build/watch-slot","watch",clip,"--listen","--whole-frame",
+                            "--decode","64x64","--seconds","9"],env=self.env,input=b"q",
+                           capture_output=True,timeout=12)
+        self.assertTrue(marker.exists())
+        self.assertEqual(r.returncode,0,r.stderr)
+
     def test_image_display_redacts_both_outcomes(self):
         source = "rtsp://fixture:synthetic-marker@example.invalid/input"
         for ok in (False, True):
