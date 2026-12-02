@@ -98,6 +98,17 @@ class Commands(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertEqual(self.run_look("image","unused",*args).returncode, 2)
 
+    def test_watch_copies_before_releasing_slot(self):
+        clip = self.path / "frames.mkv"
+        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=s=64x64:r=20",
+                        "-t","2","-threads","1","-c:v","ffv1",clip], check=True)
+        dest = self.path / "frame.ppm"
+        r = subprocess.run([ROOT/"build/watch-slot","watch",clip,"--whole-frame",
+                            "--decode","64x64","--render",dest,"--seconds","4"],
+                           env=self.env, capture_output=True, timeout=8)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(dest.read_bytes()[-3:], bytes([64,64,64]))
+
     def test_image_display_redacts_both_outcomes(self):
         source = "rtsp://fixture:synthetic-marker@example.invalid/input"
         self.tool("ffmpeg", "head -c 16384 /dev/zero")

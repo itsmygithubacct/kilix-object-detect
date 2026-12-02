@@ -138,7 +138,11 @@ $(BUILD_DIR)/test-%: tests/test_%.c $(STATIC_LIB) | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) -DKOD_TEST_BUILD_DIR='"$(BUILD_DIR)"' \
 		$(CFLAGS) $(LDFLAGS) -MMD -MP $< $(STATIC_LIB) -lm -pthread -o $@
 
-test: $(TESTS) $(COMMAND)
+$(BUILD_DIR)/watch-slot: tests/watch_slot.c $(CMD_OBJECTS) $(STATIC_LIB) $(CMD_VENDOR_OBJECTS) $(MOTION_LINK_INPUTS)
+	$(CC) $(CPPFLAGS) $(CMD_CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(CMD_LDLIBS) \
+		-Wl,--wrap=krtsp_source_borrow,--wrap=krtsp_source_release -o $@
+
+test: $(BUILD_DIR)/watch-slot $(TESTS) $(COMMAND)
 	@set -e; for binary in $(TESTS); do \
 		printf '\n== %s ==\n' "$$binary"; \
 		"$$binary"; \

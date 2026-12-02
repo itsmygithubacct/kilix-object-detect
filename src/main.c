@@ -351,7 +351,7 @@ static bool pipeline_start(pipeline *run, const char *source,
  * both the text output and the overlay say the same thing.
  */
 static bool pipeline_step(
-    pipeline *run, const settings *options, const uint8_t **frame,
+    pipeline *run, const settings *options, uint8_t *copy,
     kod_box *boxes, size_t *box_count, kod_rect *regions,
     size_t *region_count)
 {
@@ -393,7 +393,7 @@ static bool pipeline_step(
         run->seen = stats.frames;
     }
     run->frames++;
-    *frame = pixels;
+    if (copy != NULL) memcpy(copy, pixels, (size_t)run->width * (size_t)run->height * 4u);
     moved_count = kmd_detect(run->motion, pixels, motion,
                              sizeof(motion) / sizeof(motion[0]), NULL);
     if (moved_count > 0u) {
@@ -477,7 +477,6 @@ static int command_scan(const char *source, const settings *options)
         return 1;
     }
     for (;;) {
-        const uint8_t *frame = NULL;
         size_t box_count = 0u;
         size_t region_count = 0u;
         struct timespec pause = {0, 20 * 1000 * 1000};
@@ -485,7 +484,7 @@ static int command_scan(const char *source, const settings *options)
         if (deadline > 0 && time(NULL) >= deadline) {
             break;
         }
-        if (!pipeline_step(&run, options, &frame, boxes, &box_count, regions,
+        if (!pipeline_step(&run, options, NULL, boxes, &box_count, regions,
                            &region_count)) {
             if (run.ended || run.failed) break;
             if (run.archive_frame != NULL) continue;
@@ -592,7 +591,6 @@ static int command_watch(const char *source, const settings *options)
         return 1;
     }
     for (;;) {
-        const uint8_t *frame = NULL;
         size_t box_count = 0u;
         size_t region_count = 0u;
         struct timespec pause = {0, 20 * 1000 * 1000};
@@ -604,7 +602,7 @@ static int command_watch(const char *source, const settings *options)
         if (ui != NULL && kod_ui_key(ui) == 'q') {
             break;
         }
-        if (!pipeline_step(&run, options, &frame, boxes, &box_count, regions,
+        if (!pipeline_step(&run, options, copy, boxes, &box_count, regions,
                            &region_count)) {
             (void)nanosleep(&pause, NULL);
             if (krtsp_source_status(run.source) == KRTSP_FAILED) {
@@ -616,8 +614,6 @@ static int command_watch(const char *source, const settings *options)
             (void)sound_step(&run, sound);
         }
         if (run.failed) break;
-        (void)memcpy(copy, frame,
-                     (size_t)run.width * (size_t)run.height * 4u);
         if (options->regions) {
             kod_draw_regions(copy, run.width, run.height, regions,
                              region_count);
