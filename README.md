@@ -160,8 +160,9 @@ staged provider; without it, `make` stages the pinned submodule under
 `build/f120-motion` first, so a clean checkout builds on its own. The command
 also needs the vendored and pinned
 [`kilix-rtsp`](https://github.com/itsmygithubacct/kilix-rtsp) for decoding,
-and `kilix-sound-detect` for `--listen`. The terminal stack comes through
-kilix-rtsp's own closure. At runtime: the `ffmpeg` binary and a detector
+and `kilix-sound-detect` for `--listen`; kilix-rtsp checks `rtsps://` camera
+certificates itself, so the command links OpenSSL (`libssl-dev`). The terminal
+stack comes through kilix-rtsp's own closure. At runtime: the `ffmpeg` binary and a detector
 command.
 
 ## License

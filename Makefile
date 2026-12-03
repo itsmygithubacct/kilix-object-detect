@@ -55,7 +55,7 @@ endif
 CMD_CPPFLAGS := -I$(RTSP)/include $(MOTION_CPPFLAGS) -I$(SOUND)/include \
 	-I$(KTS)/include -I$(KFB)/include -I$(KIN)/include -I$(KKB)/include \
 	-I$(SR)/include -Isrc
-CMD_LDLIBS := -lm -pthread -lz
+CMD_LDLIBS := -lm -pthread -lz -lssl -lcrypto
 
 CMD_SOURCES := src/main.c src/kod_app.c src/kod_ui.c
 CMD_VENDOR_SOURCES := \
@@ -65,6 +65,8 @@ CMD_VENDOR_SOURCES := \
 	$(RTSP)/src/krtsp_paths.c \
 	$(RTSP)/src/krtsp_config.c \
 	$(RTSP)/src/krtsp_exec.c \
+	$(RTSP)/src/krtsp_tls.c \
+	$(RTSP)/src/krtsp_record.c \
 	$(SOUND)/src/kilix_sound_detect.c \
 	$(KTS)/src/kitty_terminal_session.c \
 	$(KFB)/src/kitty_framebuffer.c \
