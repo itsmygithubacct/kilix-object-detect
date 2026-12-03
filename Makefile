@@ -152,6 +152,7 @@ test: $(BUILD_DIR)/watch-slot $(TESTS) $(COMMAND)
 	$(COMMAND) --selftest; \
 	python3 -B tests/test_cli.py; \
 	python3 -B tests/test_sound_consumer.py; \
+	sh tests/test_motion_stage.sh >/dev/null; \
 	printf '\nall test suites passed\n'
 
 sanitize: CFLAGS += -fsanitize=address,undefined -fno-omit-frame-pointer
